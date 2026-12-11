@@ -34,7 +34,7 @@ func TestLocalFolderRevisionPreservesDocumentLabels(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	resolver := service.NewDocumentIDResolver(nil)
+	resolver := service.NewDocumentIDResolver(service.NewGormDocumentStore())
 	publish := func(body, wantAction string) string {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(root, "policy.txt"), []byte(body), 0o600); err != nil {
@@ -55,6 +55,9 @@ func TestLocalFolderRevisionPreservesDocumentLabels(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+		}
+		if string(doc.Blob) != body {
+			t.Fatalf("mounted file returned %q, want %q", doc.Blob, body)
 		}
 		id, err := resolver.Resolve(ctx, kb.ID, input.TaskContext.Connector.ID, input.SourceType, doc.SourceID)
 		if err != nil {

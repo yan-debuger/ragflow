@@ -161,7 +161,9 @@ func TestLocalFolderWorkerRefreshesPreservedTimeEdits(t *testing.T) {
 }
 
 func TestLocalFolderWorkerPrunesOnlyCompleteExports(t *testing.T) {
-	docID := func(name string) string { return service.Hash128("local-kb:local-connector:local_folder:manuals:" + name) }
+	docID := func(name string) string {
+		return service.Hash128("local-kb:local-connector:local_folder:manuals:" + name)
+	}
 	keep, stale := docID("keep.txt"), docID("removed.txt")
 	for _, tt := range []struct {
 		name   string
