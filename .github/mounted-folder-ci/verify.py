@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 BASE = "fd3ad51bc307a177ad13fe66a9a89d2f899e353d"
-FEATURE = "3bc5bd538af826edef70e6e18742df5f97de901b"
+FEATURE = "2260ff1cfe40037dc7254ea9f8e5995882f20201"
 CONNECTOR = "internal/syncer/connector"
 CONNECTOR_TESTS = {
     "TestLocalFolderExportSelection", "TestLocalFolderFetchMatchesListedRevision",
@@ -39,7 +39,7 @@ def checkout():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     if not event["repository"]["fork"] or event["ref"] != "refs/heads/verify/mounted-folder-source":
         sys.exit("This workflow only verifies the dedicated branch in a fork.")
-    subprocess.run(["git", "fetch", "--no-tags", "--depth=2", "origin", FEATURE], check=True)
+    subprocess.run(["git", "fetch", "--no-tags", "--depth=1", "origin", FEATURE, BASE], check=True)
     subprocess.run(["git", "checkout", "--detach", FEATURE], check=True)
     if output("git", "rev-parse", "HEAD") != FEATURE:
         sys.exit("The checked-out source differs from the pinned feature commit.")

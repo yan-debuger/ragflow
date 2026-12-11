@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: verify-mounted-folder-format
+  group: verify-mounted-folder
   cancel-in-progress: true
 
 env:
@@ -39,3 +39,62 @@ jobs:
       - name: Run connector tests with the race detector
         if: ${{ !cancelled() && steps.format.outcome != 'skipped' }}
         run: python3 "$RUNNER_TEMP/verify-mounted-folder.py" isolated
+
+  full:
+    name: Upstream native build and five-package regression suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GOPRIVATE: github.com/infiniflow/onnxruntime_go
+      DEEPDOC_ORT_VARIANT: cpu
+      CC: clang-20
+      CXX: clang++-20
+      GOFLAGS: -p=2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Select published feature
+        run: |
+          cp .github/mounted-folder-ci/verify.py "$RUNNER_TEMP/verify-mounted-folder.py"
+          python3 "$RUNNER_TEMP/verify-mounted-folder.py" checkout
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - name: Install Linux build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! apt-cache show clang-20 >/dev/null 2>&1 || ! apt-cache show lld-20 >/dev/null 2>&1; then
+            curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.key"
+            gpg --batch --dearmor -o "$RUNNER_TEMP/llvm.gpg" "$RUNNER_TEMP/llvm.key"
+            sudo install -m 644 "$RUNNER_TEMP/llvm.gpg" /usr/share/keyrings/mounted-folder-llvm.gpg
+            echo 'deb [signed-by=/usr/share/keyrings/mounted-folder-llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-20 main' |
+              sudo tee /etc/apt/sources.list.d/mounted-folder-llvm.list >/dev/null
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-20 lld-20 python3-venv build-essential binutils pkg-config curl ca-certificates
+          /usr/lib/llvm-20/bin/ld.lld --version | grep -E 'LLD 20\.'
+          echo /usr/lib/llvm-20/bin >> "$GITHUB_PATH"
+          df -h .
+      - name: Provision upstream CPU native libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          ld.lld --version | grep -E 'LLD 20\.'
+          go version
+          bash build.sh --check-ort-version
+          uv run tools/scripts/download_dev_deps.py
+      - name: Run production packages and check per-test results
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash build.sh --test -- -json -timeout 10m -run 'LocalFolder|QueuedPrune|Prune.*OptOut|^TestConnectorHandlerCreateConnectorMapsErrors$' \
+            ./internal/syncer/connector ./internal/syncer ./internal/service ./internal/handler ./internal/service/document \
+            | tee "$RUNNER_TEMP/mounted-folder-tests.log"
+          python3 "$RUNNER_TEMP/verify-mounted-folder.py" full-results "$RUNNER_TEMP/mounted-folder-tests.log"
