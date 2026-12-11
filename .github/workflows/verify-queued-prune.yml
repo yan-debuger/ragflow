@@ -1,0 +1,112 @@
+name: Verify queued-prune opt-out
+
+on:
+  push:
+    branches: [verify/queued-prune-opt-out]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-queued-prune-opt-out
+  cancel-in-progress: true
+
+env:
+  FEATURE: 6b98f9a0d81ca4a48aae305220441e835f182315
+  BASE: fd3ad51bc307a177ad13fe66a9a89d2f899e353d
+  GOTOOLCHAIN: local
+  GOPROXY: https://proxy.golang.org,direct
+
+jobs:
+  format:
+    name: Format the production change and its regression
+    if: ${{ github.event.repository.fork }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.FEATURE }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Show gofmt diff on both production-PR files
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/queued-prune-gofmt.diff"
+          rc=0
+          gofmt -d internal/syncer/task_coordinator.go internal/syncer/prune_settings_test.go > "$log" 2>&1 || rc=$?
+          cat "$log"
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          test ! -s "$log"
+
+  worker:
+    name: Native SQLite worker red/green and full syncer package
+    if: ${{ github.event.repository.fork }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GOPRIVATE: github.com/infiniflow/onnxruntime_go
+      DEEPDOC_ORT_VARIANT: cpu
+      CC: clang-20
+      CXX: clang++-20
+      GOFLAGS: -p=2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Stage fork-only verifier and select pinned feature
+        run: |
+          cp -R .github/queued-prune-ci "$RUNNER_TEMP/queued-prune-ci"
+          python3 "$RUNNER_TEMP/queued-prune-ci/verify.py" checkout
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - name: Install native Linux build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          if ! apt-cache show clang-20 >/dev/null 2>&1 || ! apt-cache show lld-20 >/dev/null 2>&1; then
+            curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.key"
+            gpg --batch --dearmor -o "$RUNNER_TEMP/llvm.gpg" "$RUNNER_TEMP/llvm.key"
+            sudo install -m 644 "$RUNNER_TEMP/llvm.gpg" /usr/share/keyrings/queued-prune-llvm.gpg
+            echo 'deb [signed-by=/usr/share/keyrings/queued-prune-llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-20 main' |
+              sudo tee /etc/apt/sources.list.d/queued-prune-llvm.list >/dev/null
+            sudo apt-get update -qq
+          fi
+          sudo apt-get install -y --no-install-recommends clang-20 lld-20 python3-venv build-essential binutils pkg-config curl ca-certificates
+          /usr/lib/llvm-20/bin/ld.lld --version | grep -E 'LLD 20\.'
+          echo /usr/lib/llvm-20/bin >> "$GITHUB_PATH"
+      - name: Provision upstream CPU libraries and resources
+        id: deps
+        run: |
+          ld.lld --version | grep -E 'LLD 20\.'
+          bash build.sh --check-ort-version
+          uv run tools/scripts/download_dev_deps.py
+      - name: Require precise baseline worker failures
+        id: red
+        run: python3 "$RUNNER_TEMP/queued-prune-ci/verify.py" red
+      - name: Require four fixed worker cases on the feature
+        id: green
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: python3 "$RUNNER_TEMP/queued-prune-ci/verify.py" green
+      - name: Run the entire syncer unit package
+        id: package
+        if: ${{ !cancelled() && steps.green.outcome == 'success' }}
+        run: python3 "$RUNNER_TEMP/queued-prune-ci/verify.py" package
+      - name: Identify any phase that could not run
+        if: ${{ !cancelled() && (steps.red.outcome == 'skipped' || steps.green.outcome == 'skipped' || steps.package.outcome == 'skipped') }}
+        env:
+          RED: ${{ steps.red.outcome }}
+          GREEN: ${{ steps.green.outcome }}
+          PACKAGE: ${{ steps.package.outcome }}
+        run: |
+          echo "SQLite baseline=$RED, targeted feature=$GREEN, entire syncer package=$PACKAGE. Skipped phases were not verified." | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
