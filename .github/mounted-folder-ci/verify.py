@@ -75,9 +75,14 @@ def formatting():
     names = [os.fsdecode(name) for name in changed.split(b"\0") if name]
     if not names:
         sys.exit("No changed Go files found at the feature commit.")
-    diff = subprocess.check_output(["gofmt", "-d", *names])
-    if diff:
-        sys.stdout.buffer.write(diff)
+    result = subprocess.run(["gofmt", "-d", *names], capture_output=True)
+    sys.stdout.buffer.write(result.stdout)
+    sys.stdout.buffer.flush()
+    sys.stderr.buffer.write(result.stderr)
+    sys.stderr.buffer.flush()
+    if result.returncode:
+        sys.exit(result.returncode)
+    if result.stdout:
         sys.exit("The preceding gofmt diff is required.")
 
 
