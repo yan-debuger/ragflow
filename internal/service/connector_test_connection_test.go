@@ -2,15 +2,108 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"ragflow/internal/common"
 	"ragflow/internal/entity"
 	"ragflow/internal/permission"
 	syncerconnector "ragflow/internal/syncer/connector"
 	connectormock "ragflow/internal/syncer/connector/mock"
 )
+
+func TestLocalFolderConnectorSettingsUseTheActiveTenant(t *testing.T) {
+	db := setupServiceTestDB(t)
+	pushServiceDB(t, db)
+	if err := db.AutoMigrate(&entity.Connector{}, &entity.UserTenant{}); err != nil {
+		t.Fatal(err)
+	}
+	allowed := map[string]string{"manuals": t.TempDir(), "archive": t.TempDir()}
+	for alias, dir := range allowed {
+		if err := os.WriteFile(filepath.Join(dir, ".ragflow-source"), []byte(alias+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exports, err := json.Marshal(map[string]map[string]string{"team-a": allowed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RAGFLOW_LOCAL_FOLDER_ROOTS", string(exports))
+	svc := NewConnectorService()
+	ctxA := serviceTestContext(t, "member", "team-a")
+	ctxB := serviceTestContext(t, "member", "team-b")
+	config := entity.JSONMap{"root_alias": "manuals", "sync_deleted_files": false}
+	paddedSource := " " + syncerconnector.LocalFolderSource + " "
+	request := entity.JSONMap{"source": paddedSource, "config": config}
+	create := &CreateConnectorRequest{Name: "Manuals", Source: paddedSource, Config: config}
+	var valErr *syncerconnector.ConnectorValidationError
+	if _, err := svc.CreateConnector(ctxA, &CreateConnectorRequest{
+		Name: "Invalid", Source: paddedSource, Config: entity.JSONMap{"root_alias": allowed["manuals"]},
+	}); !errors.As(err, &valErr) {
+		t.Fatalf("padded source bypassed alias validation: %v", err)
+	}
+
+	if err := svc.TestConnector(ctxA, "local_folder", request); err != nil {
+		t.Fatalf("test unsaved settings: %v", err)
+	}
+	saved, err := svc.CreateConnector(ctxA, create)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if saved.Source != syncerconnector.LocalFolderSource {
+		t.Fatalf("stored source = %q", saved.Source)
+	}
+	if len(saved.Config) != 2 || saved.Config["root_alias"] != "manuals" || saved.Config["sync_deleted_files"] != false {
+		t.Fatalf("stored config = %#v", saved.Config)
+	}
+	if err := svc.TestConnector(ctxA, saved.ID, nil); err != nil {
+		t.Fatalf("test saved settings: %v", err)
+	}
+
+	if _, err := svc.CreateConnector(ctxB, create); !errors.As(err, &valErr) {
+		t.Fatalf("create with another tenant's alias: %v", err)
+	}
+	if err := svc.TestConnector(ctxB, "local_folder", request); !errors.As(err, &valErr) {
+		t.Fatalf("test with another tenant's alias: %v", err)
+	}
+	if err := svc.TestConnector(ctxB, saved.ID, nil); !isAccessDeniedOrHidden(err) && !errors.Is(err, ErrConnectorNotFound) {
+		t.Fatalf("test saved connector in a different tenant: %v", err)
+	}
+	if _, _, err := svc.UpdateConnector(ctxB, saved.ID, &UpdateConnectorRequest{Config: config}); err == nil {
+		t.Fatal("updated a saved connector from a different tenant")
+	}
+	if _, code, err := svc.UpdateConnector(ctxA, saved.ID, &UpdateConnectorRequest{Config: entity.JSONMap{"root_alias": allowed["manuals"]}}); !errors.As(err, &valErr) || code != common.CodeDataError {
+		t.Fatalf("update with a path: code=%v err=%v", code, err)
+	}
+	for _, sameAlias := range []entity.JSONMap{
+		{"root_alias": "manuals", "sync_deleted_files": true},
+		{"root_alias": "manuals"},
+		{"root_alias": "manuals", "sync_deleted_files": false},
+	} {
+		updated, code, err := svc.UpdateConnector(ctxA, saved.ID, &UpdateConnectorRequest{Config: sameAlias})
+		if err != nil || code != common.CodeSuccess {
+			t.Fatalf("update deletion policy: code=%v err=%v", code, err)
+		}
+		if len(updated.Config) != len(sameAlias) || updated.Config["root_alias"] != "manuals" || updated.Config["sync_deleted_files"] != sameAlias["sync_deleted_files"] {
+			t.Fatalf("stored deletion policy = %#v, submitted %#v", updated.Config, sameAlias)
+		}
+	}
+	archive := entity.JSONMap{"root_alias": "archive", "sync_deleted_files": true}
+	if err := svc.TestConnector(ctxA, "local_folder", entity.JSONMap{"source": syncerconnector.LocalFolderSource, "config": archive}); err != nil {
+		t.Fatalf("verify alternate export: %v", err)
+	}
+	if _, code, err := svc.UpdateConnector(ctxA, saved.ID, &UpdateConnectorRequest{Config: archive}); !errors.As(err, &valErr) || code != common.CodeDataError {
+		t.Fatalf("retarget saved connector: code=%v err=%v", code, err)
+	}
+	current, err := svc.GetConnector(ctxA, saved.ID)
+	if err != nil || current.Config["root_alias"] != "manuals" || current.Config["sync_deleted_files"] != false {
+		t.Fatalf("rejected update changed the stored settings: connector=%#v err=%v", current, err)
+	}
+}
 
 func TestConnectorServiceTestConnectorUsesRequestConfig(t *testing.T) {
 	db := setupServiceTestDB(t)

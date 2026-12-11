@@ -15,7 +15,11 @@
  */
 
 import type { TFunction } from 'i18next';
-import { FormFieldType } from '@/components/dynamic-form';
+import {
+  type FormFieldConfig,
+  FormFieldType,
+  generateSchema,
+} from '@/components/dynamic-form';
 import {
   DataSourceFormDefaultValues,
   DataSourceKey,
@@ -24,6 +28,49 @@ import {
 } from './index';
 
 const translate = ((key: string) => key) as TFunction;
+
+describe('Mounted folder data source', () => {
+  const source = DataSourceKey.LOCAL_FOLDER;
+  const fields = getDataSourceFieldsWithExtras(
+    translate,
+    source,
+  ) as FormFieldConfig[];
+
+  it('registers the folder and uses the standard deletion switch', () => {
+    expect(generateDataSourceInfo(translate)[source].name).toBe(
+      'setting.localFolderName',
+    );
+    expect(DataSourceFormDefaultValues[source]).toEqual({
+      name: '',
+      source: 'local_folder',
+      config: { root_alias: '' },
+    });
+    expect(fields.map((field) => field.name)).toEqual([
+      'config.root_alias',
+      'config.sync_deleted_files',
+    ]);
+    expect(fields[1].shouldRender?.({})).toBe(true);
+    expect(fields[1].defaultValue).toBe(false);
+  });
+
+  it('accepts an alias and rejects paths before submitting the form', () => {
+    const schema = generateSchema(fields);
+    const accepts = (root_alias: string) =>
+      schema.safeParse({ config: { root_alias } }).success;
+    expect(accepts('Manuals_2026.1-west')).toBe(true);
+    expect(accepts('a'.repeat(64))).toBe(true);
+    for (const value of [
+      '',
+      '..',
+      '../manuals',
+      '/mnt/manuals',
+      'C:\\docs',
+      'a'.repeat(65),
+    ]) {
+      expect(accepts(value)).toBe(false);
+    }
+  });
+});
 
 describe('Xquik data source', () => {
   it('registers its catalog entry and defaults', () => {

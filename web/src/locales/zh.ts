@@ -1607,6 +1607,12 @@ NER：使用 spaCy NER 和基于规则的关键词提取来抽取 Entities 和 R
       dataSourceFieldSlackBotToken: 'Slack 机器人令牌',
       dataSourceFieldSiteUrl: '站点 URL',
       dataSourceFieldWebdavServerUrl: 'WebDAV 服务器 URL',
+      localFolderName: '挂载文件夹',
+      local_folderDescription: '同步 RAGFlow 服务器上以只读方式挂载的文件夹。',
+      localFolderAlias: '文件夹别名',
+      localFolderAliasTip: '请输入管理员为该文件夹分配的别名。',
+      localFolderAliasInvalid:
+        '请以英文字母或数字开头，最多 64 个字符，可使用英文字母、数字、点、连字符和下划线。',
       dataSourceFieldUsername: '用户名',
       dataSourceFieldPassword: '密码',
       dataSourceFieldRemotePath: '远程路径',

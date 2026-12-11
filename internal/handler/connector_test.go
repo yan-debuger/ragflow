@@ -229,7 +229,7 @@ func TestConnectorHandlerGetConnector(t *testing.T) {
 	}
 }
 
-func TestConnectorHandlerCreateConnectorMapsInvalidFreq(t *testing.T) {
+func TestConnectorHandlerCreateConnectorMapsErrors(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	tests := []struct {
@@ -240,6 +240,11 @@ func TestConnectorHandlerCreateConnectorMapsInvalidFreq(t *testing.T) {
 		{
 			name:     "invalid frequency is a client error",
 			err:      fmt.Errorf("%w: refresh_freq got 0", service.ErrConnectorInvalidFreq),
+			wantCode: common.CodeDataError,
+		},
+		{
+			name:     "invalid connector settings are a client error",
+			err:      &syncerconnector.ConnectorValidationError{Message: "folder unavailable"},
 			wantCode: common.CodeDataError,
 		},
 		{

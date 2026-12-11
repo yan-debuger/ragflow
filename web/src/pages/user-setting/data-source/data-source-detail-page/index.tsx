@@ -35,6 +35,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router';
 import {
   DataSourceFormDefaultValues,
+  DataSourceKey,
   getCommonExtraDefaultValues,
   getDataSourceFormBaseFields,
   getDataSourceFieldsWithExtras,
@@ -156,7 +157,11 @@ const SourceDetailPage = () => {
       ...field,
       horizontal: true,
       onChange: undefined,
-      ...(shouldDisableEeDataSourceField(field.name) ? { disabled: true } : {}),
+      ...(shouldDisableEeDataSourceField(field.name) ||
+      (detail.source === DataSourceKey.LOCAL_FOLDER &&
+        field.name === 'config.root_alias')
+        ? { disabled: true }
+        : {}),
     }));
   }, [detail, customFields, t]);
 

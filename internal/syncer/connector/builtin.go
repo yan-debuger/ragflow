@@ -18,6 +18,7 @@ package connector
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"ragflow/internal/common"
@@ -25,8 +26,7 @@ import (
 )
 
 // RegisterBuiltIns wires every connector shipped in the server binary. Each
-// source registers both the task-context factory (used by the syncer runtime)
-// and the raw-config factory (used by the test-connection endpoint).
+// source that can be opened from raw config also registers a test-connection factory.
 func RegisterBuiltIns(registry *Registry) {
 	registerBuiltIn(registry, "confluence", NewConfluenceConnector)
 	registerBuiltIn(registry, "rss", NewRSSConnector)
@@ -65,6 +65,13 @@ func RegisterBuiltIns(registry *Registry) {
 	registerBuiltIn(registry, "sharepoint", NewSharePointConnector)
 	registerBuiltIn(registry, "discord", NewDiscordConnector)
 	registerBuiltIn(registry, "webdav", NewWebDAVConnector)
+	// A mounted export belongs to a tenant. Raw connector settings alone cannot open it.
+	registry.Register(LocalFolderSource, func(_ context.Context, task dao.SyncTaskContext) (Connector, error) {
+		if task.Connector.TenantID != task.Knowledgebase.TenantID {
+			return nil, fmt.Errorf("local folder connector and dataset must belong to the same tenant")
+		}
+		return NewLocalFolderConnector(task.Connector.TenantID, task.Connector.Config)
+	})
 	registerBuiltIn(registry, "seafile", NewSeaFileConnector)
 	registerBuiltIn(registry, "bigquery", NewBigQueryConnector)
 	registerBuiltIn(registry, "zotero", NewZoteroConnector)

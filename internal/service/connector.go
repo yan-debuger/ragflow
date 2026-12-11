@@ -330,6 +330,12 @@ func (s *ConnectorService) CreateConnector(ctx context.Context, req *CreateConne
 	if common.HasEncryptedConnectorCredentials(req.Config) {
 		return nil, ErrConnectorEncryptedCredentials
 	}
+	if strings.TrimSpace(req.Source) == syncerconnector.LocalFolderSource {
+		if _, err := syncerconnector.NewLocalFolderConnector(tenantID, req.Config); err != nil {
+			return nil, wrapConnectorValidationError(err)
+		}
+		req.Source = syncerconnector.LocalFolderSource
+	}
 	refreshFreq := int64(defaultConnectorFreq)
 	if req.RefreshFreq != nil {
 		refreshFreq = *req.RefreshFreq
@@ -486,6 +492,13 @@ func (s *ConnectorService) TestConnector(ctx context.Context, connectorID string
 	if err := permission.NewDatabaseChecker(dao.DB).CheckFeature(ctx, permission.Feature("data_source::"+source), permission.ActionEnable); err != nil {
 		return err
 	}
+	if source == syncerconnector.LocalFolderSource {
+		folder, err := localFolderForRequest(ctx, storedConnector, connectorConfig)
+		if err != nil {
+			return err
+		}
+		return wrapConnectorValidationError(folder.Validate(ctx))
+	}
 	connector, err := s.connectorRegistry.OpenFromConfig(source, connectorConfig)
 	if err != nil {
 		var unsupported *syncerconnector.UnsupportedSourceError
@@ -499,6 +512,20 @@ func (s *ConnectorService) TestConnector(ctx context.Context, connectorID string
 		return ErrConnectorTestUnsupported
 	}
 	return wrapConnectorValidationError(validator.ValidateConnectorSetting(ctx, connectorConfig))
+}
+
+// A connector owner can belong to multiple tenants. Always resolve a mounted
+// folder using the active tenant, including tests of settings that are not saved yet.
+func localFolderForRequest(ctx context.Context, stored *entity.Connector, config entity.JSONMap) (*syncerconnector.LocalFolderConnector, error) {
+	tenantID, err := requireCurrentTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if stored != nil && stored.TenantID != tenantID {
+		return nil, permission.ErrResourceNotFound
+	}
+	folder, err := syncerconnector.NewLocalFolderConnector(tenantID, config)
+	return folder, wrapConnectorValidationError(err)
 }
 
 func wrapConnectorValidationError(err error) error {
@@ -1119,6 +1146,19 @@ func (s *ConnectorService) UpdateConnector(ctx context.Context, connectorID stri
 		if req.Config != nil {
 			if common.HasEncryptedConnectorCredentials(req.Config) {
 				return nil, common.CodeDataError, ErrConnectorEncryptedCredentials
+			}
+			if connector.Source == syncerconnector.LocalFolderSource {
+				if _, err := localFolderForRequest(ctx, connector, req.Config); err != nil {
+					var valErr *syncerconnector.ConnectorValidationError
+					if errors.As(err, &valErr) {
+						return nil, common.CodeDataError, err
+					}
+					code, permissionErr := permissionresponse.NormalizeHidden(err)
+					return nil, code, permissionErr
+				}
+				if req.Config["root_alias"] != connector.Config["root_alias"] {
+					return nil, common.CodeDataError, &syncerconnector.ConnectorValidationError{Message: "create a new connector to use a different folder alias"}
+				}
 			}
 			// GORM writes map update values as given, so the value itself must be the type that encrypts.
 			updates["config"] = entity.ConnectorConfig(req.Config)

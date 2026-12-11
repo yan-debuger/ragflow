@@ -721,6 +721,43 @@ Subsequent synchronizations use the sitemap's last-modified dates to identify up
 
 ![Sitemap connector configuration](https://raw.githubusercontent.com/infiniflow/ragflow-docs/main/images/data_source_sitemap_configuration.jpg)
 
+## Mounted folder
+
+Use this source to synchronize supported files from a server directory, including a NAS share already mounted by the administrator. RAGFlow scans the folder and its subdirectories on the regular sync schedule.
+
+### Configure an export
+
+1. Choose the directory to export and the tenant that may use it. On the source filesystem, create a regular file named `.ragflow-source` in the root of the directory. For a folder with the alias `manuals`, put the single line `manuals` in this marker. A missing or mismatched marker stops the scan, so a temporarily disconnected mount cannot be mistaken for an empty export.
+2. Mount that directory read-only at the same absolute path on the API server and every syncer. For example, add the following bind mount to the RAGFlow service in Docker Compose:
+
+   ```yaml
+   volumes:
+     - type: bind
+       source: /srv/manuals
+       target: /mnt/manuals
+       read_only: true
+       bind:
+         create_host_path: false
+   ```
+
+3. Set `RAGFLOW_LOCAL_FOLDER_ROOTS` in the environment of the API server and every syncer. With the supplied Compose file, the following entry goes in `docker/.env`. Replace `TENANT_ID` with the tenant's actual ID:
+
+   ```dotenv
+   RAGFLOW_LOCAL_FOLDER_ROOTS='{"TENANT_ID":{"manuals":"/mnt/manuals"}}'
+   ```
+
+   The outer key selects the tenant. Users who can manage connectors in that tenant can use its aliases. Choose 1–64 ASCII letters, digits, dots, hyphens, or underscores, starting with a letter or digit. Give users the alias. Keep the source mount and its marker under administrator control. Assign a separate alias and marker to each independently mounted share. A marker at the top of a tree cannot identify a disconnected mount farther down the tree.
+
+4. Restart the API server and syncers in a native installation. For a running deployment using the supplied Compose file, recreate the application container from `docker/` with `docker compose up -d --no-deps --force-recreate ragflow-cpu` to apply both the bind mount and the environment change.
+
+### Connect a dataset
+
+In **User settings > Data sources > File storage**, add **Mounted folder**, enter a connection name and the folder alias, then select **Verify**. Save the source and attach it to a dataset. The saved connection keeps its folder alias. Create a new connection to synchronize a different export.
+
+**Sync deleted files** is off by default. Turn it on to remove missing files from the dataset after a successful prune scan. An empty export with a valid marker can remove every document indexed by this connector in that dataset. Renaming a file gives it a new source identity.
+
+Each refresh reads supported files to compare content hashes, including files whose size and modification time stayed the same. Changed files are read again for ingestion. Plan the refresh interval around the total size of the export and the bandwidth of the mount. The reader skips symbolic links and uses the relative path to distinguish same-named files in different directories. Files larger than `MAX_DOCUMENT_UPLOAD_SIZE` (128 MiB by default) are skipped. If an indexed file grows beyond the limit and stays at the same path, its previous indexed revision is retained.
+
 ## WebDAV
 
 The WebDAV data source is used to connect to a WebDAV server and synchronize files from a specified remote path to a RAGFlow Dataset.

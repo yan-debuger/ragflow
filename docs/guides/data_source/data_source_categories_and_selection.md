@@ -14,6 +14,8 @@ RAGFlow supports many data sources. It is recommended to first select a major ca
 
 **Documents and collaboration platforms**: Used to synchronize team documents, wikis, cloud drive files, and collaborative documents. This category is suitable for building enterprise Datasets or project repositories. It includes Confluence, Notion, Google Drive, OneDrive, SharePoint, Box, Dropbox, WebDAV, and SeaFile.
 
+Choose **Mounted folder** under **File storage** for a directory the administrator has exported to your tenant on the RAGFlow server. A NAS share mounted on that server can be used the same way.
+
 **Research libraries**: Use **Zotero** to synchronize PDF attachments from papers and references. Choose Zotero cloud or WebDAV according to where the attachments are stored.
 
 **Object storage**: Used to synchronize large numbers of files in buckets or containers. This category is suitable for historical data archiving, batch file import, and centralized management of cloud files. It includes S3, Google Cloud Storage, Oracle Storage, R2, and Azure Blob Storage.

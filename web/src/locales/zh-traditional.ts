@@ -633,6 +633,12 @@ export default {
       metadataFieldsTip: '選擇要與每個區塊一起顯示的中繼資料欄位',
     },
     setting: {
+      localFolderName: '掛載資料夾',
+      local_folderDescription: '同步 RAGFlow 伺服器上以唯讀方式掛載的資料夾。',
+      localFolderAlias: '資料夾別名',
+      localFolderAliasTip: '請輸入管理員為此資料夾指定的別名。',
+      localFolderAliasInvalid:
+        '請以英文字母或數字開頭，最多 64 個字元，可使用英文字母、數字、點、連字號和底線。',
       profile: '概述',
       avatar: '头像',
       avatarTip: '這會在你的個人主頁展示',

@@ -1866,6 +1866,14 @@ Example: Virtual Hosted Style`,
         'Connect your Google Drive via OAuth and sync specific folders or drives.',
       gmailDescription: 'Connect your Gmail via OAuth to sync emails.',
       webdavDescription: 'Connect to WebDAV servers to sync files.',
+      localFolderName: 'Mounted folder',
+      local_folderDescription:
+        'Sync files from a read-only folder mounted on the RAGFlow server.',
+      localFolderAlias: 'Folder alias',
+      localFolderAliasTip:
+        'Use the alias your administrator assigned to this folder.',
+      localFolderAliasInvalid:
+        'Start with a letter or digit. Use up to 64 letters, digits, dots, hyphens, or underscores.',
       webdavRemotePathTip:
         'Optional: Specify a folder path on the WebDAV server (e.g., /Documents). Leave empty to sync from root.',
       webdavCaCertPathTip:

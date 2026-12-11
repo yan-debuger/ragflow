@@ -19,7 +19,7 @@ import { FormFieldType } from '@/components/dynamic-form';
 import { IconFontFill } from '@/components/icon-font';
 import SvgIcon from '@/components/svg-icon';
 import { TFunction } from 'i18next';
-import { Mail, Rss, Search } from 'lucide-react';
+import { Folder, Mail, Rss, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import BoxTokenField from '../component/box-token-field';
@@ -62,6 +62,7 @@ export enum DataSourceKey {
   ZENDESK = 'zendesk',
   ZOTERO = 'zotero',
   WEBDAV = 'webdav',
+  LOCAL_FOLDER = 'local_folder',
   AIRTABLE = 'airtable',
   ASANA = 'asana',
   IMAP = 'imap',
@@ -131,6 +132,7 @@ export const DataSourceCategoryGroups: Array<{
       DataSourceKey.BOX,
       DataSourceKey.SEAFILE,
       DataSourceKey.WEBDAV,
+      DataSourceKey.LOCAL_FOLDER,
     ],
   },
   {
@@ -254,6 +256,9 @@ export const DataSourceFeatureVisibilityMap: Partial<
     syncDeletedFiles: true,
   },
   [DataSourceKey.WEBDAV]: {
+    syncDeletedFiles: true,
+  },
+  [DataSourceKey.LOCAL_FOLDER]: {
     syncDeletedFiles: true,
   },
   [DataSourceKey.ZENDESK]: {
@@ -430,6 +435,11 @@ export const generateDataSourceInfo = (t: TFunction) => {
       name: 'WebDAV',
       description: t(`setting.${DataSourceKey.WEBDAV}Description`),
       icon: <SvgIcon name={'data-source/webdav'} width={38} />,
+    },
+    [DataSourceKey.LOCAL_FOLDER]: {
+      name: t('setting.localFolderName'),
+      description: t('setting.local_folderDescription'),
+      icon: <Folder className="text-text-primary" size={22} />,
     },
     [DataSourceKey.DROPBOX]: {
       name: 'Dropbox',
@@ -1348,6 +1358,20 @@ const generateDataSourceFormFields = (t: TFunction) => ({
     },
   ],
   [DataSourceKey.JIRA]: jiraConstant(t),
+  [DataSourceKey.LOCAL_FOLDER]: [
+    {
+      label: t('setting.localFolderAlias'),
+      name: 'config.root_alias',
+      type: FormFieldType.Text,
+      required: true,
+      placeholder: 'manuals',
+      tooltip: t('setting.localFolderAliasTip'),
+      validation: {
+        pattern: /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/,
+        message: t('setting.localFolderAliasInvalid'),
+      },
+    },
+  ],
   [DataSourceKey.WEBDAV]: [
     {
       label: t('setting.dataSourceFieldWebdavServerUrl'),
@@ -2824,6 +2848,11 @@ export const DataSourceFormDefaultValues = {
         password: '',
       },
     },
+  },
+  [DataSourceKey.LOCAL_FOLDER]: {
+    name: '',
+    source: DataSourceKey.LOCAL_FOLDER,
+    config: { root_alias: '' },
   },
   [DataSourceKey.DROPBOX]: {
     name: '',
