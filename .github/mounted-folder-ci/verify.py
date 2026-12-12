@@ -11,10 +11,11 @@ from pathlib import Path
 
 
 BASE = "fd3ad51bc307a177ad13fe66a9a89d2f899e353d"
-FEATURE = "2260ff1cfe40037dc7254ea9f8e5995882f20201"
+FEATURE = "d683f126e342b5d16ba49244f31b10eaa43aee4c"
 CONNECTOR = "internal/syncer/connector"
 CONNECTOR_TESTS = {
     "TestLocalFolderExportSelection", "TestLocalFolderFetchMatchesListedRevision",
+    "TestLocalFolderFetchRejectsRetiredExport", "TestLocalFolderSyncRechecksMountOnFullBatch",
     "TestLocalFolderResumeAndPruneInventory", "TestLocalFolderPruneRechecksMountBeforeEOF",
     "TestLocalFolderPruneSkipsSymlinks", "TestLocalFolderPruneRejectsIncompleteDirectoryWalk",
     "TestLocalFolderRenameChangesPathIdentity", "TestLocalFolderPruneRequiresDeletionSetting",
@@ -25,7 +26,9 @@ FULL_TESTS = {
         "TestLocalFolderWorkerRefreshesPreservedTimeEdits", "TestLocalFolderWorkerPrunesOnlyCompleteExports",
         "TestLocalFolderWorkerHonorsPruneOptOutAfterScheduling", "TestLocalFolderWorkerRejectsForeignDataset",
     },
-    "internal/service": {"TestLocalFolderConnectorSettingsUseTheActiveTenant"},
+    "internal/service": {
+        "TestLocalFolderConnectorSettingsUseTheActiveTenant", "TestLocalFolderRebuildChecksMountBeforeCleanup",
+    },
     "internal/handler": {"TestConnectorHandlerCreateConnectorMapsErrors"},
     "internal/service/document": {"TestLocalFolderRevisionPreservesDocumentLabels"},
 }

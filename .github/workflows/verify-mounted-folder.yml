@@ -17,7 +17,7 @@ env:
 
 jobs:
   connector:
-    name: Format and eight isolated connector regressions
+    name: Format and ten isolated connector regressions
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
