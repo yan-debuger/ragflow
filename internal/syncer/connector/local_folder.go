@@ -280,7 +280,7 @@ func (s *localFolderSync) NextBatch(ctx context.Context) (SyncBatch, error) {
 	for len(batch.Documents) < localFolderBatchSize {
 		name, err := s.nextPath(ctx)
 		if err == io.EOF && len(batch.Documents) > 0 {
-			break
+			return batch, nil
 		}
 		if err != nil {
 			return SyncBatch{}, err
@@ -306,6 +306,12 @@ func (s *localFolderSync) NextBatch(ctx context.Context) (SyncBatch, error) {
 		})
 		batch.Checkpoint = &SyncCheckpoint{SourceID: id}
 	}
+	// A full batch does not reach nextPath's EOF check. Don't advance the
+	// checkpoint if the export disappeared while we were hashing files.
+	if err := s.checkMount(s.root); err != nil {
+		s.failure = err
+		return SyncBatch{}, err
+	}
 	return batch, nil
 }
 
@@ -322,6 +328,10 @@ func (s *localFolderSync) Fetch(ctx context.Context, ref FetchReference) ([]byte
 	}
 	if contentFingerprint(buf.Bytes()) != fingerprint {
 		return nil, fmt.Errorf("local folder file %q changed after listing", name)
+	}
+	// An open root can still serve the listed bytes after its replacement.
+	if err := s.checkMount(s.root); err != nil {
+		return nil, err
 	}
 	return buf.Bytes(), nil
 }

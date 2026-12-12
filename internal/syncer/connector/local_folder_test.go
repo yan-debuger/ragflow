@@ -123,6 +123,74 @@ func TestLocalFolderFetchMatchesListedRevision(t *testing.T) {
 	}
 }
 
+func TestLocalFolderFetchRejectsRetiredExport(t *testing.T) {
+	c, dir := localFolderFixture(t)
+	writeLocalFolderFixture(t, dir, "terms.md", "30 days")
+	s, err := c.OpenSync(t.Context(), SyncRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	batch, err := s.NextBatch(t.Context())
+	if err != nil || len(batch.Documents) != 1 {
+		t.Fatalf("list original terms: %v, %v", batch, err)
+	}
+
+	// The old handle still reads the exact bytes we listed. Even the marker
+	// matches, but a new export now occupies the configured path.
+	if err := os.Rename(dir, filepath.Join(t.TempDir(), "retired")); err != nil {
+		t.Fatal(err)
+	}
+	writeLocalFolderFixture(t, dir, localFolderMarker, "manuals\n")
+	writeLocalFolderFixture(t, dir, "terms.md", "45 days")
+	got, err := s.(Fetcher).Fetch(t.Context(), *batch.Documents[0].FetchRef)
+	if err == nil || got != nil {
+		t.Fatalf("fetch from retired export = %q, %v", got, err)
+	}
+
+	fresh, err := c.OpenSync(t.Context(), SyncRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	batch, err = fresh.NextBatch(t.Context())
+	if err != nil || len(batch.Documents) != 1 {
+		t.Fatalf("list replacement terms: %v, %v", batch, err)
+	}
+	got, err = fresh.(Fetcher).Fetch(t.Context(), *batch.Documents[0].FetchRef)
+	if err != nil || string(got) != "45 days" {
+		t.Fatalf("fetch from replacement export = %q, %v", got, err)
+	}
+}
+
+func TestLocalFolderSyncRechecksMountOnFullBatch(t *testing.T) {
+	c, dir := localFolderFixture(t)
+	for i := 0; i < 2*localFolderBatchSize; i++ {
+		writeLocalFolderFixture(t, dir, fmt.Sprintf("%02d.md", i), "terms")
+	}
+	s, err := c.OpenSync(t.Context(), SyncRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	first, err := s.NextBatch(t.Context())
+	if err != nil || len(first.Documents) != localFolderBatchSize {
+		t.Fatalf("first batch = %d documents, %v", len(first.Documents), err)
+	}
+	if err := os.Remove(filepath.Join(dir, localFolderMarker)); err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.NextBatch(t.Context())
+	if err == nil || errors.Is(err, io.EOF) || len(second.Documents) != 0 || second.Checkpoint != nil {
+		t.Fatalf("lost marker returned %d documents, checkpoint %v, error %v", len(second.Documents), second.Checkpoint, err)
+	}
+	// A later call must not skip the rejected batch and report success.
+	writeLocalFolderFixture(t, dir, localFolderMarker, "manuals\n")
+	if _, err := s.NextBatch(t.Context()); err == nil || errors.Is(err, io.EOF) {
+		t.Fatalf("failed scan resumed after marker was restored: %v", err)
+	}
+}
+
 func TestLocalFolderResumeAndPruneInventory(t *testing.T) {
 	t.Setenv(common.EnvMaxDocumentUploadSize, "1")
 	c, dir := localFolderFixture(t)
