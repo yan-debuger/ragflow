@@ -1267,6 +1267,23 @@ func (s *ConnectorService) RebuildConnector(ctx context.Context, connectorID, kb
 		return false, common.CodeServerError, err
 	}
 
+	// A rebuild drops the existing index before the syncer can check the mount.
+	// Check the saved export here even when scheduled deletion sync is off.
+	if connector.Source == syncerconnector.LocalFolderSource {
+		folder, err := localFolderForRequest(ctx, connector, entity.JSONMap(connector.Config))
+		if err != nil {
+			var valErr *syncerconnector.ConnectorValidationError
+			if errors.As(err, &valErr) {
+				return false, common.CodeDataError, err
+			}
+			code, permissionErr := permissionresponse.NormalizeHidden(err)
+			return false, code, permissionErr
+		}
+		if err := folder.Validate(ctx); err != nil {
+			return false, common.CodeDataError, wrapConnectorValidationError(err)
+		}
+	}
+
 	if err := s.deleteConnectorDocumentChunks(ctx, connector.TenantID, kbID, documents); err != nil {
 		// Nothing is deleted in the database yet, so aborting keeps every row with
 		// its chunks. Rows without chunks are recoverable by retrying the rebuild;
