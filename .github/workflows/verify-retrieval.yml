@@ -1,0 +1,128 @@
+name: Check retrieval order and mounted-folder rebuild
+on:
+  push:
+    branches: [verify/retrieval-and-rebuild]
+permissions:
+  contents: read
+concurrency:
+  group: verify-retrieval-and-rebuild
+  cancel-in-progress: true
+env:
+  BASE: fd3ad51bc307a177ad13fe66a9a89d2f899e353d
+  MOUNT: 2260ff1cfe40037dc7254ea9f8e5995882f20201
+  GOTOOLCHAIN: local
+  GOPROXY: https://proxy.golang.org,direct
+jobs:
+  native:
+    name: Native retrieval and connector regressions
+    if: ${{ github.event.repository.fork }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GOPRIVATE: github.com/infiniflow/onnxruntime_go
+      DEEPDOC_ORT_VARIANT: cpu
+      CC: clang-20
+      CXX: clang++-20
+      GOFLAGS: -p=2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Check the fork's two baselines
+        run: |
+          test "$(git rev-parse HEAD^)" = "$MOUNT"
+          test "$(git rev-parse HEAD~3)" = "$BASE"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - name: Install native Linux build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          if ! apt-cache show clang-20 >/dev/null 2>&1 || ! apt-cache show lld-20 >/dev/null 2>&1; then
+            curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.key"
+            gpg --batch --dearmor -o "$RUNNER_TEMP/llvm.gpg" "$RUNNER_TEMP/llvm.key"
+            sudo install -m 644 "$RUNNER_TEMP/llvm.gpg" /usr/share/keyrings/ragflow-llvm.gpg
+            echo 'deb [signed-by=/usr/share/keyrings/ragflow-llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-20 main' |
+              sudo tee /etc/apt/sources.list.d/ragflow-llvm.list >/dev/null
+            sudo apt-get update -qq
+          fi
+          sudo apt-get install -y --no-install-recommends clang-20 lld-20 python3-venv build-essential binutils pkg-config curl ca-certificates
+          /usr/lib/llvm-20/bin/ld.lld --version | grep -E 'LLD 20\.'
+          echo /usr/lib/llvm-20/bin >> "$GITHUB_PATH"
+      - name: Provision upstream CPU libraries and resources
+        id: deps
+        run: |
+          ld.lld --version | grep -E 'LLD 20\.'
+          bash build.sh --check-ort-version
+          uv run tools/scripts/download_dev_deps.py
+      - name: Check formatting
+        id: fmt
+        if: ${{ !cancelled() && steps.deps.outcome != 'skipped' }}
+        run: |
+          gofmt -d internal/service/nlp/retrieval{,_test}.go internal/service/connector{,_test_connection_test}.go | tee "$RUNNER_TEMP/gofmt.diff"
+          test ! -s "$RUNNER_TEMP/gofmt.diff"
+      - name: Reproduce count ties on the upstream revision
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        shell: bash
+        run: |
+          git checkout --detach "$BASE"
+          git show "$GITHUB_SHA:internal/service/nlp/retrieval_test.go" > internal/service/nlp/retrieval_test.go
+          log="$RUNNER_TEMP/ties-red.log"
+          if bash build.sh --test -- -json -count=30 -run '^TestAggregateDocumentsBreaksCountTiesByRank$' ./internal/service/nlp > "$log" 2>&1; then
+            echo "Unexpected baseline pass"; exit 1
+          fi
+          grep -m 1 'retrieval_test.go:.*doc_aggs=' "$log" || { tail -60 "$log"; exit 1; }
+          grep -F '"Action":"fail"' "$log" | grep 'TestAggregateDocumentsBreaksCountTiesByRank' | wc -l
+      - name: Verify ranked ties, ID grouping and missing-ID fallback on the upstream tree
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE"
+          git restore --source="$GITHUB_SHA" --worktree internal/service/nlp/retrieval{,_test}.go
+          git diff --stat
+          bash build.sh --test -- -json -count=50 -run '^(TestAggregateDocumentsBreaksCountTiesByRank|TestAggregateDocumentsWithoutIDsByName|TestRetrievalAggregatesDocumentsByID)$' ./internal/service/nlp > "$RUNNER_TEMP/rank.log" 2>&1 || { tail -80 "$RUNNER_TEMP/rank.log"; exit 1; }
+          for t in TestAggregateDocumentsBreaksCountTiesByRank TestAggregateDocumentsWithoutIDsByName TestRetrievalAggregatesDocumentsByID; do
+            n=$(grep -F '"Action":"pass"' "$RUNNER_TEMP/rank.log" | grep -Fc '"Test":"'"$t"'"')
+            echo "$t passed $n times"
+            test "$n" = 50
+          done
+      - name: Check the whole retrieval package
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE"
+          git restore --source="$GITHUB_SHA" --worktree internal/service/nlp/retrieval{,_test}.go
+          bash build.sh --test -- -json -count=1 ./internal/service/nlp > "$RUNNER_TEMP/full.log" 2>&1 || { grep 'fail\|FAIL' "$RUNNER_TEMP/full.log" | tail -30; tail -15 "$RUNNER_TEMP/full.log"; exit 1; }
+          grep -F '"Action":"pass"' "$RUNNER_TEMP/full.log" | grep -E '"Test":"[^/"]+"' | wc -l
+          tail -4 "$RUNNER_TEMP/full.log"
+      - name: Reproduce unavailable rebuild on the original folder branch
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        shell: bash
+        run: |
+          git restore --worktree internal/service/nlp/retrieval{,_test}.go
+          git checkout --detach "$MOUNT"
+          git restore --source="$GITHUB_SHA" --worktree internal/service/connector_test_connection_test.go
+          log="$RUNNER_TEMP/rebuild-red.log"
+          if bash build.sh --test -- -json -count=1 -run '^TestLocalFolderRebuildChecksMountBeforeCleanup$' ./internal/service > "$log" 2>&1; then
+            echo "Unexpected baseline pass"; exit 1
+          fi
+          grep 'rebuild of an unavailable export' "$log" || { tail -50 "$log"; exit 1; }
+          test "$(grep -c 'rebuild of an unavailable export' "$log")" = 3
+      - name: Verify the four mount states and existing rebuild behavior
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$MOUNT"
+          git restore --source="$GITHUB_SHA" --worktree internal/service/connector{,_test_connection_test}.go
+          git diff --stat
+          log="$RUNNER_TEMP/rebuild-green.log"
+          bash build.sh --test -- -json -count=1 -run 'LocalFolder|RebuildConnector|ConnectorRebuild' ./internal/service > "$log" 2>&1 || { tail -80 "$log"; exit 1; }
+          grep -F '"Action":"pass"' "$log" | grep '"Test":'
+          test "$(grep -F '"Action":"pass"' "$log" | grep -c 'TestLocalFolderRebuildChecksMountBeforeCleanup/')" = 4

@@ -756,6 +756,8 @@ In **User settings > Data sources > File storage**, add **Mounted folder**, ente
 
 **Sync deleted files** is off by default. Turn it on to remove missing files from the dataset after a successful prune scan. An empty export with a valid marker can remove every document indexed by this connector in that dataset. Renaming a file gives it a new source identity.
 
+**Rebuild** replaces all documents from this connector in the selected dataset even when **Sync deleted files** is off. The API server checks the folder and its marker before removing existing documents. A valid but empty folder passes this check. Keep the export available to the syncer until the rebuild finishes.
+
 Each refresh reads supported files to compare content hashes, including files whose size and modification time stayed the same. Changed files are read again for ingestion. Plan the refresh interval around the total size of the export and the bandwidth of the mount. The reader skips symbolic links and uses the relative path to distinguish same-named files in different directories. Files larger than `MAX_DOCUMENT_UPLOAD_SIZE` (128 MiB by default) are skipped. If an indexed file grows beyond the limit and stays at the same path, its previous indexed revision is retained.
 
 ## WebDAV

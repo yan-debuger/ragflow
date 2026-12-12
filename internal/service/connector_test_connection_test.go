@@ -105,6 +105,83 @@ func TestLocalFolderConnectorSettingsUseTheActiveTenant(t *testing.T) {
 	}
 }
 
+func TestLocalFolderRebuildChecksMountBeforeCleanup(t *testing.T) {
+	markedRoot := func(alias string) string {
+		t.Helper()
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, ".ragflow-source"), []byte(alias+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+	for _, tc := range []struct {
+		name  string
+		root  string
+		ready bool
+	}{
+		{"missing directory", filepath.Join(t.TempDir(), "missing"), false},
+		{"missing marker", t.TempDir(), false},
+		{"wrong marker", markedRoot("archive"), false},
+		{"valid empty export", markedRoot("manuals"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := setupServiceTestDB(t)
+			pushServiceDB(t, db)
+			seedRebuildableConnector(t, db)
+			exports, err := json.Marshal(map[string]map[string]string{"user-1": {"manuals": tc.root}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("RAGFLOW_LOCAL_FOLDER_ROOTS", string(exports))
+			const source = syncerconnector.LocalFolderSource
+			if err := db.Model(&entity.Connector{}).Where("id = ?", "conn-1").Updates(map[string]any{
+				"source": source, "config": entity.ConnectorConfig{"root_alias": "manuals", "sync_deleted_files": false},
+			}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Model(&entity.Document{}).Where("kb_id = ?", "kb-1").Update("source_type", SourceType(source, "conn-1")).Error; err != nil {
+				t.Fatal(err)
+			}
+
+			recording := &rebuildChunkEngine{}
+			useRebuildChunkEngine(t, recording)
+			publisher := &fakeSyncerTaskPublisher{}
+			previous := getSyncerTaskPublisher
+			getSyncerTaskPublisher = func() (syncTaskPublisher, bool) { return publisher, true }
+			t.Cleanup(func() { getSyncerTaskPublisher = previous })
+
+			ctx := serviceTestContext(t, "user-1", "user-1")
+			ok, code, err := NewConnectorService().RebuildConnector(ctx, "conn-1", "kb-1")
+			if tc.ready {
+				if !ok || code != common.CodeSuccess || err != nil {
+					t.Fatalf("rebuild of a marked export = %v/%v/%v", ok, code, err)
+				}
+				if len(recording.filters) != 2 || len(publisher.taskIDs) != 1 {
+					t.Fatalf("expected two chunk deletions and one sync, got %v and %v", recording.filters, publisher.taskIDs)
+				}
+				return
+			}
+
+			var valErr *syncerconnector.ConnectorValidationError
+			if ok || code != common.CodeDataError || !errors.As(err, &valErr) {
+				t.Fatalf("rebuild of an unavailable export = %v/%v/%v", ok, code, err)
+			}
+			if len(recording.filters) != 0 || len(publisher.taskIDs) != 0 {
+				t.Fatalf("unexpected chunk deletions or scheduled tasks: %v, %v", recording.filters, publisher.taskIDs)
+			}
+			for _, model := range []any{&entity.Document{}, &entity.Task{}} {
+				var count int64
+				if err := db.Model(model).Count(&count).Error; err != nil {
+					t.Fatal(err)
+				}
+				if count != 2 {
+					t.Fatalf("got %d %T rows after rejected rebuild, want both", count, model)
+				}
+			}
+		})
+	}
+}
+
 func TestConnectorServiceTestConnectorUsesRequestConfig(t *testing.T) {
 	db := setupServiceTestDB(t)
 	pushServiceDB(t, db)
